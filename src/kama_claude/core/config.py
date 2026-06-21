@@ -35,6 +35,12 @@ class AgentConfig:
 class LlmConfig:
     default_model: str = _DEFAULT_MODEL
     router: str = "static"  # "static" | "rule_based" (S4) | "cost_budget" (S6)
+    # "anthropic"：原生 Anthropic API；"openai"：OpenAI 兼容 /v1/chat/completions 接口
+    provider: str = "anthropic"
+    # 仅 provider="openai" 时使用：自定义 base_url（例如中转网关 https://api.chaiquan.cc/v1）；
+    # 留空时走 SDK 默认（openai 官方）
+    base_url: str = ""
+
 
 
 @dataclass
@@ -170,7 +176,7 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
         llm = data["llm"]
         if not isinstance(llm, dict):
             raise SystemExit("Config error: [llm] must be a table")
-        unknown_llm: set[str] = set(llm.keys()) - {"default_model", "router"}
+        unknown_llm: set[str] = set(llm.keys()) - {"default_model", "router", "provider", "base_url"}
         if unknown_llm:
             raise SystemExit(f"Unknown [llm] keys: {', '.join(sorted(unknown_llm))}")
         if "default_model" in llm:
@@ -183,6 +189,17 @@ def _apply_toml(config: KamaConfig, data: dict[str, Any]) -> None:
             if not isinstance(val, str):
                 raise SystemExit("Config error: llm.router must be a string")
             config.llm.router = val
+        if "provider" in llm:
+            val = llm["provider"]
+            if not isinstance(val, str) or val not in ("anthropic", "openai"):
+                raise SystemExit("Config error: llm.provider must be 'anthropic' or 'openai'")
+            config.llm.provider = val
+        if "base_url" in llm:
+            val = llm["base_url"]
+            if not isinstance(val, str):
+                raise SystemExit("Config error: llm.base_url must be a string")
+            config.llm.base_url = val
+
 
     if "trace" in data:
         trace = data["trace"]
@@ -334,6 +351,19 @@ def _apply_env(config: KamaConfig) -> None:
     default_model = os.environ.get("KAMA_LLM_DEFAULT_MODEL")
     if default_model is not None:
         config.llm.default_model = default_model
+
+    provider_env = os.environ.get("KAMA_LLM_PROVIDER")
+    if provider_env is not None:
+        if provider_env not in ("anthropic", "openai"):
+            raise SystemExit(
+                f"Config error: KAMA_LLM_PROVIDER must be 'anthropic' or 'openai', got: {provider_env!r}"
+            )
+        config.llm.provider = provider_env
+
+    base_url_env = os.environ.get("KAMA_LLM_BASE_URL")
+    if base_url_env is not None:
+        config.llm.base_url = base_url_env
+
 
     trace_enabled = os.environ.get("KAMA_TRACE_ENABLED")
     if trace_enabled is not None:

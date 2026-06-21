@@ -36,7 +36,8 @@ from kama_claude.core.bus.commands import (
 from kama_claude.core.bus.envelope import EventPushEnvelope
 from kama_claude.core.config import KamaConfig, get_config
 from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.provider import AnthropicProvider
+from kama_claude.core.llm.factory import build_provider
+
 from kama_claude.core.logging_setup import setup_logging
 from kama_claude.core.mcp.server import McpServerManager
 from kama_claude.core.permissions.manager import PermissionManager
@@ -233,7 +234,8 @@ class CoreApp:
         sessions_root = Path("~/.kama/sessions").expanduser()
         store = SessionStore(sessions_root)
         assert self._config is not None
-        compact_provider = AnthropicProvider(self._config.llm.default_model)
+        compact_provider = build_provider(self._config.llm)
+
 
         self._mcp_manager = McpServerManager()
         if self._config.mcp.servers:
@@ -275,8 +277,20 @@ class CoreApp:
 
         loop = asyncio.get_running_loop()
         shutdown = asyncio.Event()
-        loop.add_signal_handler(signal.SIGINT, shutdown.set)
-        loop.add_signal_handler(signal.SIGTERM, shutdown.set)
+        # Windows 的 ProactorEventLoop 不支持 add_signal_handler，需降级为 signal.signal
+        try:
+            loop.add_signal_handler(signal.SIGINT, shutdown.set)
+            loop.add_signal_handler(signal.SIGTERM, shutdown.set)
+        except NotImplementedError:
+            def _on_signal(_signum: int, _frame: Any) -> None:
+                loop.call_soon_threadsafe(shutdown.set)
+
+            signal.signal(signal.SIGINT, _on_signal)
+            # SIGTERM 在 Windows 上只是普通信号，能注册但行为有限
+            try:
+                signal.signal(signal.SIGTERM, _on_signal)
+            except (ValueError, AttributeError):
+                pass
 
         await shutdown.wait()
 
